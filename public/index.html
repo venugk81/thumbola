@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tambola</title>
+<style>
+:root{--bg:#10302b;--panel:#16403a;--line:#2b6158;--ink:#f3ecd8;--dim:#8fb3a8;--gold:#f2b632;--red:#e2573b;--mark:#e2573b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Trebuchet MS",system-ui,sans-serif;padding:20px}
+main{max-width:1000px;margin:auto;display:grid;gap:18px;grid-template-columns:1fr 280px}
+h1{font:italic 700 34px Georgia,serif;margin:0 0 4px}
+.top{grid-column:1/-1;display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:8px}
+.msg{color:var(--gold)}
+.board{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;background:var(--panel);padding:12px;border-radius:12px}
+.cell{aspect-ratio:1;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);color:var(--dim);font-weight:600}
+.cell.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.cell.last{background:var(--gold);color:#3a2800;border-color:var(--gold);transform:scale(1.12)}
+aside{display:grid;gap:14px;align-content:start}
+.ball{width:150px;height:150px;border-radius:50%;margin:auto;display:grid;place-items:center;font:700 64px Georgia,serif;background:radial-gradient(circle at 35% 30%,#ffe08a,var(--gold) 60%,#b9821a);color:#3a2800}
+.ball.empty{background:var(--panel);color:var(--dim);font-size:20px;border:2px dashed var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;padding:9px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--gold)}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.primary{background:var(--gold);color:#3a2800;border-color:var(--gold)}
+button.danger{border-color:var(--red);color:#ffb3a3}
+.prize.won{background:var(--ink);color:var(--bg);text-decoration:line-through}
+.ticket{display:grid;grid-template-columns:repeat(9,1fr);gap:4px;background:var(--ink);padding:8px;border-radius:10px;max-width:560px}
+.t{aspect-ratio:1.1;display:grid;place-items:center;background:#e6dcc0;color:#10302b;font:700 20px Georgia,serif;border-radius:4px}
+.t.blank{background:#cbbf9b}
+.t.hit{background:var(--mark);color:#fff}
+.sub{color:var(--dim);font-size:14px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+</style></head>
+<body><main>
+<div class="top"><div><h1>Tambola</h1><div class="msg" id="msg" role="status"></div></div>
+<div class="sub" id="meta"></div></div>
+
+<section>
+  <div class="board" id="board"></div>
+  <h2 style="font:italic 700 20px Georgia,serif;margin:18px 0 8px">Your ticket</h2>
+  <div class="ticket" id="ticket"></div>
+</section>
+
+<aside>
+  <div class="ball empty" id="ball">Ready</div>
+  <div class="row">
+    <button class="primary" id="start">Auto play</button>
+    <button id="pause">Pause</button>
+    <button id="next">Play next</button>
+  </div>
+  <label class="sub">Auto-play speed: <b id="spd"></b>s
+    <input type="range" id="speed" min="1" max="10" step="1" style="width:100%"></label>
+  <div>
+    <div class="sub" style="margin-bottom:6px">Claim a prize</div>
+    <div class="row" id="claims"></div>
+  </div>
+  <div class="row">
+    <button id="restart">Restart game</button>
+    <button class="danger" id="quit">Quit game</button>
+  </div>
+</aside>
+</main>
+<script>
+const PRIZES=[["firstLine","1st Line"],["secondLine","2nd Line"],["thirdLine","3rd Line"],["earlyFive","Fast Five"],["fullHouse","Full House"]];
+const $=id=>document.getElementById(id);
+const api=(a,body)=>fetch("/api/"+a,{method:"POST",body:JSON.stringify(body||{})}).then(r=>r.json()).then(render);
+$("board").innerHTML=Array.from({length:90},(_,i)=>`<div class="cell" id="c${i+1}">${i+1}</div>`).join("");
+$("claims").innerHTML=PRIZES.map(([k,l])=>`<button class="prize" data-k="${k}">${l}</button>`).join("");
+$("claims").onclick=e=>{const k=e.target.dataset.k;if(k)api("claim",{prize:k})};
+$("start").onclick=()=>api("start");$("pause").onclick=()=>api("pause");$("next").onclick=()=>api("next");
+$("restart").onclick=()=>api("restart");
+$("quit").onclick=()=>{if(confirm("End this game?"))api("quit")};
+$("speed").onchange=e=>api("speed",{ms:e.target.value*1000});
+function render(s){
+  const set=new Set(s.called),last=s.called[s.called.length-1];
+  for(let n=1;n<=90;n++)$("c"+n).className="cell"+(set.has(n)?" on":"")+(n===last?" last":"");
+  $("ball").textContent=last??"Ready";$("ball").className="ball"+(last?"":" empty");
+  $("msg").textContent=s.message;
+  $("meta").textContent=`${s.called.length} called · ${s.remaining} left · ${s.status}`;
+  $("ticket").innerHTML=s.ticket.flat().map(n=>n===null?'<div class="t blank"></div>':`<div class="t${set.has(n)?" hit":""}">${n}</div>`).join("");
+  const over=s.status==="quit"||s.status==="finished";
+  $("start").disabled=over||s.status==="playing";
+  $("pause").disabled=s.status!=="playing";
+  $("next").disabled=over||s.status==="playing";
+  document.querySelectorAll(".prize").forEach(b=>{
+    const won=s.winners[b.dataset.k]!==undefined;b.classList.toggle("won",won);
+    b.disabled=won||s.status==="quit"||!s.called.length});
+  $("speed").value=s.intervalMs/1000;$("spd").textContent=s.intervalMs/1000;
+}
+const poll=()=>fetch("/api/state").then(r=>r.json()).then(render).catch(()=>{});
+poll();setInterval(poll,700);
+</script></body></html>
