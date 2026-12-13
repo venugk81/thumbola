@@ -24,6 +24,7 @@ try {
   const raw = localStorage.getItem(GAME_KEY);
   if (raw) restored = game.restore(JSON.parse(raw));
 } catch { /* ignore */ }
+let showWelcome = !restored;
 function persist(): void {
   try { localStorage.setItem(GAME_KEY, JSON.stringify(game.snapshot())); } catch { /* ignore */ }
 }
@@ -79,15 +80,27 @@ for (let n = 1; n <= 90; n++) {
   grid.appendChild(cell);
   cells[n] = disc;
 }
+let prizeAudio: AudioContext | null = null;
 const prizeBtns = new Map<PrizeId, HTMLButtonElement>();
 for (const p of PRIZES) {
   const b = document.createElement('button');
   b.className = 'btn prize';
   b.dataset.id = p.id;
   b.addEventListener('click', async () => {
+    let audio: AudioContext | null = null;
+    try {
+      audio = await enablePrizeAudio();
+    } catch (error) {
+      console.error('Unable to enable prize audio', error);
+    }
     if (p.id === 'full' && !(await confirmAction('Declare Full House?', 'This ends the game and shows the winners screen.', 'Declare Full House'))) return;
     if (game.award(p.id)) {
-      if (game.phase !== 'over') toast(`${p.label} awarded after ${game.called.length} numbers`);
+      if (audio) playPrizeSound(audio, p.id);
+      if (game.phase !== 'over') {
+        toast(audio ? `${p.label} awarded after ${game.called.length} numbers` : `${p.label} awarded, but sound could not be enabled`);
+      } else if (!audio) {
+        toast('Full House awarded, but sound could not be enabled');
+      }
       render();
     }
   });
@@ -110,6 +123,85 @@ function speak(n: number): void {
   const text = n > 9 ? `${Math.floor(n / 10)}, ${n % 10}. ${n}` : String(n);
   speechSynthesis.cancel();
   speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+}
+
+async function enablePrizeAudio(): Promise<AudioContext | null> {
+  if (!window.AudioContext) return null;
+  prizeAudio ??= new AudioContext();
+  if (prizeAudio.state === 'suspended') await prizeAudio.resume();
+  return prizeAudio;
+}
+
+function addPrizeTone(
+  audio: AudioContext,
+  frequency: number,
+  start: number,
+  duration: number,
+  volume: number,
+): void {
+  const oscillator = audio.createOscillator();
+  const envelope = audio.createGain();
+  oscillator.type = 'triangle';
+  oscillator.frequency.setValueAtTime(frequency, start);
+  envelope.gain.setValueAtTime(0.0001, start);
+  envelope.gain.linearRampToValueAtTime(volume, start + 0.02);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  oscillator.connect(envelope).connect(audio.destination);
+  oscillator.start(start);
+  oscillator.stop(start + duration);
+}
+
+function addApplause(audio: AudioContext, start: number, duration: number): void {
+  const sampleRate = audio.sampleRate;
+  const buffer = audio.createBuffer(1, Math.ceil(sampleRate * duration), sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let onset = 0.03; onset < duration; onset += 0.07 + Math.random() * 0.12) {
+    const tail = 0.045 + Math.random() * 0.07;
+    const first = Math.floor(onset * sampleRate);
+    const last = Math.min(samples.length, Math.ceil((onset + tail) * sampleRate));
+    for (let i = first; i < last; i++) {
+      const elapsed = (i - first) / sampleRate;
+      samples[i] += (Math.random() * 2 - 1) * Math.exp(-elapsed / (tail / 4)) * 0.4;
+    }
+  }
+
+  const noise = audio.createBufferSource();
+  const filter = audio.createBiquadFilter();
+  const envelope = audio.createGain();
+  noise.buffer = buffer;
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(1500, start);
+  filter.Q.setValueAtTime(0.7, start);
+  envelope.gain.setValueAtTime(0.0001, start);
+  envelope.gain.linearRampToValueAtTime(0.16, start + 0.18);
+  envelope.gain.setValueAtTime(0.16, start + duration - 0.18);
+  envelope.gain.linearRampToValueAtTime(0.0001, start + duration);
+  noise.connect(filter).connect(envelope).connect(audio.destination);
+  noise.start(start);
+  noise.stop(start + duration);
+}
+
+function playPrizeSound(audio: AudioContext, id: PrizeId): void {
+  const fullHouse = id === 'full';
+  const notes = fullHouse
+    ? [261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25]
+    : [261.63, 329.63, 392, 523.25];
+  const noteGap = fullHouse ? 0.15 : 0.16;
+  const noteDuration = 0.17;
+  const start = audio.currentTime + 0.04;
+  notes.forEach((frequency, index) => {
+    addPrizeTone(audio, frequency, start + index * noteGap, noteDuration, 0.12);
+  });
+
+  const chordStart = start + notes.length * noteGap;
+  const chordDuration = fullHouse ? 2.8 : 0.56;
+  const chord = fullHouse
+    ? [130.81, 164.81, 196, 261.63, 329.63, 392, 523.25]
+    : [261.63, 329.63, 392, 523.25, 659.25];
+  chord.forEach((frequency) => {
+    addPrizeTone(audio, frequency, chordStart, chordDuration, fullHouse ? 0.03 : 0.045);
+  });
+  if (fullHouse) addApplause(audio, chordStart, chordDuration);
 }
 
 function confirmAction(title: string, text: string, ok: string): Promise<boolean> {
@@ -172,52 +264,56 @@ function render(): void {
   $('count').textContent = String(game.called.length);
 
   const auto = $<HTMLButtonElement>('auto');
-  auto.disabled = !game.active || game.allCalled;
+  auto.disabled = showWelcome || !game.active || game.allCalled;
   auto.textContent = game.auto ? 'Auto Play: On' : 'Auto Play';
   auto.setAttribute('aria-pressed', String(game.auto));
   auto.classList.toggle('on', game.auto);
-  $<HTMLButtonElement>('next').disabled = !game.canCall;
+  $<HTMLButtonElement>('next').disabled = showWelcome || !game.canCall;
   const pause = $<HTMLButtonElement>('pause');
-  pause.disabled = game.phase !== 'playing' || game.allCalled;
+  pause.disabled = showWelcome || game.phase !== 'playing' || game.allCalled;
   pause.textContent = game.paused ? 'Resume' : 'Pause';
   pause.classList.toggle('on', game.paused);
 
   for (const p of PRIZES) {
     const b = prizeBtns.get(p.id)!;
     const at = game.awarded[p.id];
-    b.disabled = !game.canAward(p.id);
+    b.disabled = showWelcome || !game.canAward(p.id);
     b.title = at === undefined ? `Available after ${p.min} numbers are called` : '';
     b.classList.toggle('won', at !== undefined);
     b.textContent = at !== undefined ? `${p.label} \u2713 (#${at})` : p.label;
   }
-  $<HTMLButtonElement>('restart').disabled = !game.canManage;
-  $<HTMLButtonElement>('quit').disabled = !game.canManage;
+  $<HTMLButtonElement>('restart').disabled = showWelcome || !game.canManage;
+  $<HTMLButtonElement>('quit').disabled = game.phase === 'playing' && !game.paused;
 
   renderOverlay();
   updateEta();
   lastPhase = game.phase;
-  persist();
+  if (!showWelcome) persist();
   void syncWake();
 }
 
 function renderOverlay(): void {
   const o = $('overlay');
   const finished = game.phase === 'over' || game.phase === 'quit';
-  o.hidden = !finished;
-  if (!finished) { o.replaceChildren(); return; }
+  const welcome = showWelcome && game.phase === 'ready';
+  o.hidden = !finished && !welcome;
+  if (!finished && !welcome) { o.replaceChildren(); return; }
   if (lastPhase === game.phase && o.childElementCount) return;
+  o.replaceChildren();
 
   const wrap = document.createElement('div');
   wrap.className = 'end';
   const h = document.createElement('h2');
   const sub = document.createElement('p');
-  if (game.phase === 'quit') {
+  if (welcome) {
+    h.textContent = 'Welcome to Tambola';
+    sub.textContent = 'Get ready to play!';
+  } else if (game.phase === 'quit') {
     h.textContent = 'Game ended';
     sub.textContent = `${game.called.length} numbers were called.`;
   } else if (game.result === 'full') {
     h.textContent = 'Full House!';
     sub.textContent = 'Congratulations to the winners! What a game.';
-    o.replaceChildren();
     confetti(o);
   } else {
     h.textContent = 'All 90 numbers called';
@@ -235,15 +331,42 @@ function renderOverlay(): void {
   const play = document.createElement('button');
   play.className = 'glow';
   play.textContent = 'Play New Game';
-  play.addEventListener('click', () => { game.reset(); render(); });
+  play.addEventListener('click', startNewGame);
   wrap.append(h, sub, list, play);
   o.appendChild(wrap);
+}
+
+function startNewGame(): void {
+  const audio = enablePrizeAudio();
+  showWelcome = false;
+  game.reset();
+  render();
+  void audio.then((context) => {
+    if (context) playGameStartSound(context);
+    else toast('Game started, but sound could not be enabled');
+  }).catch((error: unknown) => {
+    console.error('Unable to play game-start sound', error);
+    toast('Game started, but sound could not be enabled');
+  });
+}
+
+function playGameStartSound(audio: AudioContext): void {
+  const start = audio.currentTime + 0.04;
+  const notes = [523.25, 659.25, 783.99];
+  notes.forEach((frequency, index) => {
+    addPrizeTone(audio, frequency, start + index * 0.12, 0.14, 0.1);
+  });
+  const chordStart = start + notes.length * 0.12;
+  [523.25, 659.25, 783.99, 1046.5].forEach((frequency) => {
+    addPrizeTone(audio, frequency, chordStart, 0.45, 0.04);
+  });
 }
 
 function updateEta(): void {
   const eta = $('eta');
   const bar = $('bar');
   if (!game.active) { eta.textContent = 'Game over'; bar.style.width = '0'; return; }
+  if (showWelcome && game.phase === 'ready') { eta.textContent = 'Welcome: start a new game'; bar.style.width = '0'; return; }
   if (game.phase === 'ready' && !game.auto) eta.textContent = 'Ready: press Play Next or Auto Play';
   else if (game.allCalled) eta.textContent = 'All 90 called: award prizes or restart';
   else if (game.paused) eta.textContent = 'Paused: check tickets';
@@ -265,6 +388,7 @@ $('restart').addEventListener('click', async () => {
 });
 $('quit').addEventListener('click', async () => {
   if (await confirmAction('Quit game?', 'The current game will end. You can start a new one afterwards.', 'Quit game')) {
+    showWelcome = false;
     game.quit();
     render();
   }

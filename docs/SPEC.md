@@ -25,14 +25,16 @@ Numbers 1-90 are shuffled once (Fisher-Yates) and drawn without repeats.
 
 | Control | Behavior |
 | --- | --- |
+| **First visit** | With no saved game, show a welcome screen with **Play New Game** instead of starting directly. The game state is saved after the host starts. Quit Game and Board Settings are available from the welcome screen. |
 | **Play Next** | Calls one number. Enabled only when game is active, **not paused, not in auto mode**. |
 | **Auto Play** | Toggle. Turning it on calls a number immediately, then one every **8 seconds**. Turning it off returns to manual mode. |
 | **Pause / Resume** | Enabled after the first number. Pause stops the countdown and all calls. Resume continues auto play if it was on; otherwise the host uses Play Next. The countdown resumes where it stopped. |
-| **Prize buttons** | Enabled **only while paused** and once enough numbers are called (5 for Early Five and the lines, 15 for Full House). Each can be awarded once; awarded buttons show a tick and the count of numbers called at that time. A toast confirms the award. |
-| **Full House** | Asks for confirmation (prevents mis-clicks), then ends the game: success screen with confetti, "Full House! Congratulations to the winners!", list of prizes won, and a glowing **Play New Game** button. |
-| **Restart / Quit** | Enabled **only while paused**. Both open a warning dialog. Restart (confirmed) clears numbers and prizes and starts a fresh game. Quit (confirmed) ends the game and shows "Game ended" with a large, bright, glowing **Play New Game** button. |
+| **Prize buttons** | Enabled **only while paused** and once enough numbers are called (5 for Early Five and the lines, 15 for Full House). Each can be awarded once; awarded buttons show a tick and the count of numbers called at that time. A toast and a short, rising four-note fanfare (C, E, G, high C, then a held chord; about 1.2 seconds) confirm the award. |
+| **Full House** | Asks for confirmation (prevents mis-clicks), then ends the game: success screen with confetti, "Full House! Congratulations to the winners!", list of prizes won, a glowing **Play New Game** button, and a four-second eight-note rising fanfare with a held chord and synthesized applause. |
+| **End-screen controls** | On the Full House screen, Quit Game and Board Settings remain available. **Play New Game** starts a fresh game with a brief rising start cue. |
+| **Restart / Quit** | Restart is enabled **only while paused**; Quit is enabled while ready, paused, or on a finished-game screen, but disabled during unpaused play. Both open a warning dialog. Restart (confirmed) clears numbers and prizes and starts a fresh game. Quit (confirmed) ends the game and shows "Game ended" with a large, bright, glowing **Play New Game** button. |
 | 90th number called | The game stays active but paused, so the host can still award remaining prizes (e.g. Full House completed by the last number), Restart or Quit. Play Next, Auto Play and Pause are disabled. |
-| **Reload / tab closed** | The game is saved in `localStorage` (`tambola-game-v1`) after every action. On reopening it is restored **paused** with a notice; press Resume to continue. Corrupt saved data is ignored. |
+| **Reload / tab closed** | A started game is saved in `localStorage` (`tambola-game-v1`) after every action. On reopening it is restored **paused** with a notice; press Resume to continue. Corrupt saved data is ignored. |
 | **Timing** | Auto play uses real elapsed time, so browser throttling in background tabs doesn't slow the game. A screen wake lock is requested while auto play runs (where supported). |
 
 ### State model (`src/game.ts`, pure logic, no DOM)
